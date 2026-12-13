@@ -8,12 +8,11 @@ import {
 } from "../api/usersAPI";
 import {
   UserDataInterface,
-  TranscriptRecordInterface,
   LearningProgress,
 } from "../interfaces/UserDataInterface";
 import { useEffect, useState } from "react";
 import LoadingSpinner from "../components/LoadingSpinner/LoadingSpinner";
-import { fetchTranscript } from "../api/transcriptAPI";
+import LearningTranscript from "../components/users/LearningTranscript";
 import { getLearningProgress } from "../api/usersAPI";
 import LearningProgressCard from "../components/users/LearningProgressCard";
 import StudentCredentialsCard from "../components/users/StudentCredentialsCard";
@@ -36,11 +35,6 @@ const UserDetailsPage = () => {
   const { userId } = useParams<{ userId: string }>();
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserDataInterface | null>(null);
-  const [availableYears, setAvailableYears] = useState<number[]>([]);
-  const [searchText, setSearchText] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("");
-  const [selectedYear, setSelectedYear] = useState("");
-  const [transcript, setTranscript] = useState<TranscriptRecordInterface[]>([]);
   const [learningProgress, setLearningProgress] = useState<LearningProgress | null>(null);
   const [credentialData, setCredentialData] = useState<StudentCredentialsResponse | null>(null);
   const [earnedSpecializations, setEarnedSpecializations] =
@@ -71,6 +65,7 @@ const UserDetailsPage = () => {
 
   useEffect(() => {
 
+    let active = true;
     const loadUser = async () => {
 
       if (!userId) return;
@@ -78,21 +73,24 @@ const UserDetailsPage = () => {
       try {
 
         setLoading(true);
+        setUser(null);
+        setLearningProgress(null);
+        setEarnedSpecializations(null);
+        setCredentialData(null);
+        setIsEditing(false);
 
         const [
           userData,
-          transcriptData,
           learningProgressData,
           earnedSpecializationsData,
         ] = await Promise.all([
           fetchUserById(Number(userId)),
-          fetchTranscript(Number(userId)),
           getLearningProgress(Number(userId)),
           fetchEarnedSpecializations(Number(userId)),
         ]);
 
+        if (!active) return;
         setUser(userData);
-        setTranscript(transcriptData || []);
         setLearningProgress(learningProgressData);
         setEarnedSpecializations(earnedSpecializationsData);
 
@@ -100,7 +98,7 @@ const UserDetailsPage = () => {
           const credentialsData =
             await fetchStudentCredentials(Number(userId));
 
-          setCredentialData(credentialsData);
+          if (active) setCredentialData(credentialsData);
         } else {
           setCredentialData(null);
         }
@@ -111,13 +109,14 @@ const UserDetailsPage = () => {
 
       } finally {
 
-        setLoading(false);
+        if (active) setLoading(false);
 
       }
 
     };
 
-    loadUser();
+    void loadUser();
+    return () => { active = false; };
 
   }, [userId]);
 
@@ -145,52 +144,9 @@ const UserDetailsPage = () => {
     loadEditOptions();
   }, []);
 
-  useEffect(() => {
-    const years = Array.from(
-      new Set(
-        transcript.map((record) =>
-          new Date(record.completedAt).getFullYear()
-        )
-      )
-    ).sort((a, b) => b - a);
-
-    setAvailableYears(years);
-  }, [transcript]);
-  if (loading) {
+  if (loading || (user && user.id !== Number(userId))) {
     return <LoadingSpinner />;
   }
-  const filteredTranscript = transcript.filter((record) => {
-
-    const normalizedSearch = searchText.trim().toLowerCase();
-
-    const matchesSearch =
-      !normalizedSearch ||
-      record.displayId.toLowerCase().includes(normalizedSearch) ||
-      record.title.toLowerCase().includes(normalizedSearch);
-
-    const matchesCategory =
-      !selectedCategory ||
-      record.training === selectedCategory;
-
-    const matchesYear =
-      !selectedYear ||
-      new Date(record.completedAt).getFullYear().toString() === selectedYear;
-
-    return (
-      matchesSearch &&
-      matchesCategory &&
-      matchesYear
-    );
-
-  });
-
-  const availableCategories = Array.from(
-    new Set(
-      transcript
-        .map((record) => record.training)
-        .filter(Boolean)
-    )
-  ).sort();
 
   const handleSaveUser = async () => {
     if (!userId || !canEditUser || saving) return;
@@ -463,155 +419,7 @@ const UserDetailsPage = () => {
         />
       )}
 
-      <Panel>
-
-        <h2 style={styles.sectionTitle}>
-          Learning Transcript
-        </h2>
-
-        <div style={styles.trainingToolbar}>
-
-          <input
-            type="text"
-            placeholder="Search by ID or title..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            style={styles.searchInput}
-          />
-
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            style={styles.filterSelect}
-          >
-            <option value="">
-              All Programs
-            </option>
-
-            {availableCategories.map((category) => (
-              <option
-                key={category}
-                value={category}
-              >
-                {category}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(e.target.value)}
-            style={styles.filterSelect}
-          >
-            <option value="">
-                All Years
-            </option>
-
-            {availableYears.map(year => (
-
-                <option
-                    key={year}
-                    value={year}
-                >
-                    {year}
-                </option>
-
-            ))}
-          </select>
-
-        </div>
-
-        <table style={styles.trainingTable}>
-
-          <thead>
-
-            <tr>
-
-              <th style={styles.tableHeader}>
-                ID
-              </th>
-
-              <th style={styles.tableHeader}>
-                Title
-              </th>
-
-              <th style={styles.tableHeader}>
-                Type
-              </th>
-
-              <th style={styles.tableHeader}>
-                Program
-              </th>
-
-              <th style={styles.tableHeader}>
-                Specialization Association
-              </th>
-
-              <th style={styles.tableHeader}>
-                Completed
-              </th>
-
-              <th style={styles.tableHeader}>
-                Score
-              </th>
-
-            </tr>
-
-          </thead>
-
-          <tbody>
-            {filteredTranscript.length === 0 ? (
-              <tr>
-                <td colSpan={7} style={styles.emptyRow}>
-                  No training records found.
-                </td>
-              </tr>
-            ) : (
-              filteredTranscript.map((record) => (
-                <tr key={record.recordId}>
-                  <td style={styles.tableCell}>
-                    {record.type === "Exam" ? "—" : record.displayId}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                    {record.title}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                    {record.type === "Exam" && record.attemptNumber
-                      ? `${record.type} · Attempt ${record.attemptNumber}`
-                      : record.type}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                    {record.training}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                      {record.specializations.length
-                          ? record.specializations.join(", ")
-                          : "—"}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                    {new Date(record.completedAt).toLocaleDateString(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </td>
-
-                  <td style={styles.tableCell}>
-                    {record.score.toFixed(1)}%
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-
-        </table>
-
-      </Panel>
+      <LearningTranscript key={userId} userId={Number(userId)} />
 
     </PageContainer>
   );
@@ -705,57 +513,6 @@ const styles: Record<string, React.CSSProperties> = {
     margin: 0,
     color: "#777",
     fontStyle: "italic",
-  },
-
-  trainingToolbar: {
-    display: "flex",
-    gap: "12px",
-    marginBottom: "20px",
-    flexWrap: "wrap",
-  },
-
-  searchInput: {
-    flex: 1,
-    minWidth: "300px",
-    padding: "10px 14px",
-  },
-
-  filterSelect: {
-    minWidth: "180px",
-    padding: "10px",
-  },
-
-  trainingTable: {
-    width: "100%",
-    borderCollapse: "collapse",
-  },
-
-  tableHeader: {
-    textAlign: "left",
-    padding: "12px",
-    borderBottom: "2px solid #ddd",
-  },
-
-  tableCell: {
-    padding: "12px",
-    borderBottom: "1px solid #eee",
-  },
-
-  emptyRow: {
-    textAlign: "center",
-    padding: "40px",
-    color: "#777",
-  },
-
-  scoreCell: {
-    padding: "12px",
-    borderBottom: "1px solid #eee",
-    textAlign: "center",
-    fontWeight: 600,
-  },
-
-  moduleId: {
-    fontWeight: 600,
   },
 
   editSelect: {

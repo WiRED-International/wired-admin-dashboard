@@ -35,7 +35,7 @@ export interface QuizScoreInterface {
 
 export interface TranscriptRecordInterface {
     recordId: string;
-    displayId: string;
+    displayId: string | null;
     title: string;
     type: string;
 
@@ -50,6 +50,46 @@ export interface TranscriptRecordInterface {
     score: number;
 
     status: string;
+    cme?: TranscriptCmeEvidence;
+}
+
+export interface TranscriptCmeLedgerRecord {
+  ledgerId: number;
+  year: number;
+  creditsAwarded: number;
+  kind: 'positive_award' | 'zero_credit_marker' | 'unexpected';
+  recordedAt: string | null;
+  creditedScore: number | null;
+  creditedCompletionAt: string | null;
+}
+
+export interface TranscriptCmeEvidence {
+  applicability: 'cme' | 'not_applicable' | 'unknown';
+  currentMetadataCreditType: string | null;
+  selectedYearCredits: number | null;
+  evidenceStatus: 'award_recorded' | 'historical_marker' | 'no_award_record'
+    | 'multiple_records' | 'not_applicable' | 'unknown';
+  latestResult: 'passed' | 'failed' | 'unknown' | 'not_applicable';
+  warnings: string[];
+  records: TranscriptCmeLedgerRecord[];
+}
+
+export interface TranscriptAnnualSummary {
+  status: 'available' | 'unavailable';
+  year: number;
+  openingCredits: number | null;
+  awardedCredits: number | null;
+  totalCredits: number | null;
+  targetCredits: 50;
+}
+
+export interface TranscriptResponse {
+  transcript: TranscriptRecordInterface[];
+  cme?: {
+    selectedYear: number | null;
+    availableYears: number[];
+    annualSummary: TranscriptAnnualSummary | null;
+  };
 }
 
 export interface QuizScoreUpdateResponseInterface {

@@ -23,7 +23,7 @@ function text(node) {
 const user = { id: 7, first_name: 'Jane', last_name: 'Doe', email: 'jane@example.com',
   role_id: 1, organization_id: 10, country_id: 20, city_id: 30, role: { id: 1, name: 'User' } };
 function page(role = 3, target = user, update = async (_, payload) => ({ user: { ...target, ...payload } }), profile = { organization_id: 10, country_id: 20, city_id: 30 }) {
-  const state = [false, target, [], '', '', '', [], null, null, null, false, null, null, null, [], [], []];
+  const state = [false, target, null, null, null, false, null, null, null, [], [], []];
   let cursor = 0;
   const calls = [];
   const imports = {
@@ -34,7 +34,7 @@ function page(role = 3, target = user, update = async (_, payload) => ({ user: {
     '../api/usersAPI': { updateUserById: async (...args) => { calls.push(args); return update(...args); } },
   };
   for (const file of ['../components/ui/PageContainer', '../components/ui/Panel', '../components/LoadingSpinner/LoadingSpinner',
-    '../components/users/LearningProgressCard', '../components/users/StudentCredentialsCard', '../components/Common/SearchableOrganizationPicker']) imports[file] = { default: file };
+    '../components/users/LearningProgressCard', '../components/users/StudentCredentialsCard', '../components/users/LearningTranscript', '../components/Common/SearchableOrganizationPicker']) imports[file] = { default: file };
   for (const file of ['transcriptAPI', 'credentialsAPI', 'organizationsAPI', 'countriesAPI', 'rolesAPI']) imports[`../api/${file}`] = {};
   const component = load('src/pages/UserDetailsPage.tsx', imports).default;
   return { calls, render() { cursor = 0; return component(); },
