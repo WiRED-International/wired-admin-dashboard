@@ -5,7 +5,8 @@ import UserSearchControls from "../components/UserSearchControls";
 import UsersTable from "../components/UserTable/UsersTable";
 import { UserDataInterface, UserSearchBroadResponse } from "../interfaces/UserDataInterface";
 import { searchUsersBroad } from "../api/usersAPI";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Button from "../components/ui/Button";
 import LoadingSpinner from "../components/LoadingSpinner/LoadingSpinner";
 import { fetchAdminOrganizations, AdminOrganization } from "../api/organizationsAPI";
 
@@ -22,37 +23,47 @@ const UsersPage = () => {
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('ASC');
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState<boolean>(false);
 
-  const fetchAllUsers = useCallback(async () => {
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [requestError, setRequestError] = useState(false);
+  const [hasLoadedUsers, setHasLoadedUsers] = useState(false);
+  const requestGeneration = useRef(0);
+  const fetchAllUsers = useCallback(() => setRefreshVersion(version => version + 1), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const generation = ++requestGeneration.current;
+    const isLatest = () => generation === requestGeneration.current && !controller.signal.aborted;
     setLoading(true);
 
-    try {
-      const fetchedUsers: UserSearchBroadResponse = await searchUsersBroad(
-        searchQuery,
-        Number(currentPage),
-        Number(rowsPerPage),
-        sortBy,
-        sortOrder,
-        organizationId
-      );
+    const loadUsers = async () => {
+      try {
+        const fetchedUsers: UserSearchBroadResponse = await searchUsersBroad(
+          searchQuery,
+          Number(currentPage),
+          Number(rowsPerPage),
+          sortBy,
+          sortOrder,
+          organizationId,
+          controller.signal
+        );
 
-      setUsers(fetchedUsers.users || []);
-      setTotalPages(fetchedUsers.pageCount || 0);
-
-      console.log(
-        "📦 users fetched:",
-        fetchedUsers.users?.length,
-        "rowsPerPage:",
-        rowsPerPage,
-        "sortBy:",
-        sortBy,
-        "sortOrder:",
-        sortOrder
-      );
-    } catch (error) {
-      console.error("Error fetching users:", error);
-    } finally {
-      setLoading(false);
-    }
+        if (!isLatest()) return;
+        setUsers(fetchedUsers.users || []);
+        setTotalPages(fetchedUsers.pageCount || 0);
+        setHasLoadedUsers(true);
+        setRequestError(false);
+      } catch {
+        if (isLatest()) setRequestError(true);
+      } finally {
+        if (isLatest()) setLoading(false);
+      }
+    };
+    void loadUsers();
+    return () => {
+      // Invalidate even if abort arrives after the response has completed.
+      ++requestGeneration.current;
+      controller.abort();
+    };
   }, [
     searchQuery,
     currentPage,
@@ -60,11 +71,8 @@ const UsersPage = () => {
     sortBy,
     sortOrder,
     organizationId,
+    refreshVersion,
   ]);
-
-  useEffect(() => {
-    fetchAllUsers();
-  }, [fetchAllUsers]);
 
   useEffect(() => {
     const loadOrganizations = async () => {
@@ -102,10 +110,19 @@ const UsersPage = () => {
           totalPages={totalPages}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
+          onSearch={fetchAllUsers}
           organizationId={organizationId}
           setOrganizationId={setOrganizationId}
           organizations={organizations}
         />
+        {requestError && (
+          <div role="alert" style={{ margin: "16px 0", padding: "12px 16px", background: "#FEF2F2", color: "#991B1B", border: "1px solid #FECACA", borderRadius: "8px" }}>
+            <p>{hasLoadedUsers
+              ? "Unable to refresh users. Displayed results may be outdated."
+              : "Unable to load users. Please try again."}</p>
+            <Button onClick={fetchAllUsers} disabled={loading}>Retry</Button>
+          </div>
+        )}
         <UsersTable
           users={users}
           sortBy={sortBy}

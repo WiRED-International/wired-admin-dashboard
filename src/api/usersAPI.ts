@@ -63,7 +63,8 @@ export const searchUsersBroad = async (
     rowsPerPage: number,
     sortBy: string | null = null,
     sortOrder: 'ASC' | 'DESC' = 'ASC',
-    organizationId: number | null = null
+    organizationId: number | null = null,
+    signal?: AbortSignal
 ): Promise<UserSearchBroadResponse> => {
     if(!searchQuery) {
         searchQuery = '';
@@ -89,6 +90,7 @@ export const searchUsersBroad = async (
 
     try {
         const response = await fetch(url, {
+            signal,
             headers: {
                 Authorization: `Bearer ${Auth.getToken()}`,
             }
@@ -101,7 +103,7 @@ export const searchUsersBroad = async (
         const data = await response.json();
         return data;
     } catch (error) {
-        console.error('Error searching users:', error);
+        if (!signal?.aborted) console.error('Error searching users:', error);
         throw error;
     }
 }

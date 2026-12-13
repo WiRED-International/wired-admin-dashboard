@@ -18,6 +18,7 @@ interface UserSearchControlsProps {
     setRowsPerPage: (rows: number) => void;
     searchQuery: string;
     setSearchQuery: (query: string) => void;
+    onSearch: () => void;
     organizationId: number | null;
     setOrganizationId: (id: number | null) => void;
     organizations: OrganizationOption[];
@@ -31,6 +32,7 @@ const UserSearchControls: React.FC<UserSearchControlsProps> = ({
   setRowsPerPage,
   searchQuery,
   setSearchQuery,
+  onSearch,
   organizationId,
   setOrganizationId,
   organizations,
@@ -47,6 +49,7 @@ const UserSearchControls: React.FC<UserSearchControlsProps> = ({
         e.preventDefault();
         setCurrentPage(1);
         setSearchQuery(searchInput.trim());
+        onSearch();
     };
 
     const handlePaginationChange = (
