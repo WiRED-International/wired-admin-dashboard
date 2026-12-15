@@ -74,3 +74,26 @@ export function downloadChange(current: number, previous: number): { direction: 
   const amount = percent < 0.1 ? "<0.1" : percent.toLocaleString("en-US", { maximumFractionDigits: 1 });
   return { direction: current > previous ? "up" : "down", label: `${amount}% ${current > previous ? "increase" : "decrease"}` };
 }
+
+export type DownloadActivitySort = "volume" | "increase" | "percentage" | "decrease";
+
+// Rank complete groups before pagination. A zero baseline has no percentage;
+// new activity follows finite positive increases and precedes flat/negative rows.
+export function sortDownloadActivity(rows: ComparedDownloadGroup[], mode: DownloadActivitySort): ComparedDownloadGroup[] {
+  const delta = (row: ComparedDownloadGroup) => row.reported_download_events - row.previous_events;
+  const percentageClass = (row: ComparedDownloadGroup) => row.previous_events > 0 && delta(row) > 0 ? 0
+    : row.previous_events === 0 && row.reported_download_events > 0 ? 1 : 2;
+  const percentage = (row: ComparedDownloadGroup) => row.previous_events > 0 ? delta(row) / row.previous_events : 0;
+  return [...rows].sort((left, right) => {
+    let order: number;
+    if (mode === "volume") order = right.reported_download_events - left.reported_download_events;
+    else if (mode === "increase") order = delta(right) - delta(left);
+    else if (mode === "decrease") order = delta(left) - delta(right);
+    else {
+      order = percentageClass(left) - percentageClass(right);
+      if (!order) order = percentageClass(left) === 1 ? delta(right) - delta(left) : percentage(right) - percentage(left);
+    }
+    const leftKey = downloadGroupKey(left), rightKey = downloadGroupKey(right);
+    return order || (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0);
+  });
+}

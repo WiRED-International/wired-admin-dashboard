@@ -11,8 +11,8 @@ import DownloadEventsTable from "@/components/Downloads/DownloadEventsTable";
 import { fetchDownloadSummary } from "@/api/downloadReportsAPI";
 import type { DownloadSummary, SummarySort } from "@/interfaces/DownloadReport";
 import { downloadFilterParams, readDownloadFilters, validateDownloadFilters, reportCountryLabel, reportTitle, eventTypeLabels, summaryStatistics } from "@/utils/downloadReporting";
-import { compareDownloadGroups, downloadChange, downloadGroupKey, downloadPresetDates, previousDownloadPeriod, resolveDownloadPeriod } from "@/utils/downloadComparisons";
-import type { DownloadPeriodChoice } from "@/utils/downloadComparisons";
+import { compareDownloadGroups, downloadChange, downloadGroupKey, downloadPresetDates, previousDownloadPeriod, resolveDownloadPeriod, sortDownloadActivity } from "@/utils/downloadComparisons";
+import type { DownloadPeriodChoice, DownloadActivitySort } from "@/utils/downloadComparisons";
 import "./Downloads.css";
 
 export default function DownloadsTablePage() {
@@ -35,6 +35,10 @@ export default function DownloadsTablePage() {
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const requestKey = JSON.stringify([filterQuery, sort, direction]);
   const [activeRequest, setActiveRequest] = useState(requestKey);
+  const [activitySort, setActivitySort] = useState<DownloadActivitySort | null>(() => sort === "count" && direction === "DESC" ? "volume" : null);
+  const comparisonAvailable = activeRequest === requestKey && comparison !== null;
+  const effectiveActivitySort = activitySort && activitySort !== "volume" && !comparisonAvailable ? "volume" : activitySort;
+  useEffect(() => { setGroupPage(1); }, [effectiveActivitySort]);
   const paramsQuery = params.toString();
   useEffect(() => {
     if (!Auth.isSuperAdmin()) return;
@@ -66,6 +70,7 @@ export default function DownloadsTablePage() {
   }, [filterQuery, previousQuery, sort, direction, retry, requestKey]);
   if (!Auth.isSuperAdmin()) return <Navigate to="/exams" replace />;
   function changeSort(next: SummarySort, nextDirection = next === sort && direction === "DESC" ? "ASC" : "DESC") {
+    setActivitySort(null); setGroupPage(1);
     const updated = new URLSearchParams(params);
     updated.set("sort_by", next); updated.set("sort_dir", nextDirection); setParams(updated);
   }
@@ -83,9 +88,10 @@ export default function DownloadsTablePage() {
   const currentSummary = activeRequest === requestKey ? summary : null;
   const previousSummary = activeRequest === requestKey ? comparison : null;
   const stats = currentSummary ? summaryStatistics(currentSummary) : null;
-  const groupedRows = currentSummary ? previousSummary
+  const comparedRows = currentSummary ? previousSummary
     ? compareDownloadGroups(currentSummary.groups, previousSummary.groups, sort, direction)
     : currentSummary.groups.map(group => ({ ...group, previous_events: 0 })) : [];
+  const groupedRows = effectiveActivitySort ? sortDownloadActivity(comparedRows, effectiveActivitySort) : comparedRows;
   const groupPages = Math.ceil(groupedRows.length / 25);
   const activeGroupPage = Math.min(groupPage, Math.max(1, groupPages));
   const visibleGroups = groupedRows.slice((activeGroupPage - 1) * 25, activeGroupPage * 25);
@@ -98,7 +104,9 @@ export default function DownloadsTablePage() {
     return <td><span className={`downloads-change downloads-change-${change.direction}`}><Icon size={16} aria-hidden="true" />{change.label}</span><small className="downloads-previous-count">Previous: {prior.toLocaleString()}</small></td>;
   }
   function header(label: string, field: SummarySort) {
-    return <th scope="col" aria-sort={sort === field ? direction === "ASC" ? "ascending" : "descending" : "none"}><button type="button" onClick={() => changeSort(field)}>{label}{sort === field ? direction === "ASC" ? " (ascending)" : " (descending)" : ""}</button></th>;
+    const active = effectiveActivitySort === null && sort === field || effectiveActivitySort === "volume" && field === "count";
+    const displayedDirection = effectiveActivitySort === "volume" ? "DESC" : direction;
+    return <th scope="col" aria-sort={active ? displayedDirection === "ASC" ? "ascending" : "descending" : "none"}><button type="button" onClick={() => changeSort(field)}>{label}{active ? displayedDirection === "ASC" ? " (ascending)" : " (descending)" : ""}</button></th>;
   }
   return <div className="downloads-page"><PageContainer><div className="downloads">
     <PageHeader title="Downloads Table" subtitle="Geographic and module-level reporting" />
@@ -131,10 +139,18 @@ export default function DownloadsTablePage() {
         </div>
         <p>{currentSummary.missing_coordinate_events.toLocaleString()} reported events lack coordinates. These remain in this report; the map shows events with coordinates. Unknown-country and missing-coordinate counts can overlap.</p>
         <div className="downloads-toolbar"><h2>Activity by country and resource</h2>
+          <label>Activity ranking<select aria-describedby="activity-ranking-help" value={effectiveActivitySort ?? "column"} onChange={event => { setActivitySort(event.target.value as DownloadActivitySort); setGroupPage(1); }}>
+            {effectiveActivitySort === null && <option value="column" disabled>Existing country/title/count column order</option>}
+            <option value="volume">Current download volume</option>
+            <option value="increase" disabled={!previousSummary}>Largest numerical increase</option>
+            <option value="percentage" disabled={!previousSummary}>Largest percentage increase</option>
+            <option value="decrease" disabled={!previousSummary}>Largest numerical decrease</option>
+          </select></label>
           <label>Summary sort<select value={sort} onChange={event => changeSort(event.target.value as SummarySort, direction)}><option value="count">Reported events</option><option value="country">Country</option><option value="module">Module title</option><option value="package">Package title</option></select></label>
           <label>Summary sort direction<select value={direction} onChange={event => changeSort(sort, event.target.value)}><option value="DESC">Descending</option><option value="ASC">Ascending</option></select></label>
           <Button variant="secondary" onClick={() => setEventsContext(eventsContext === filterQuery ? null : filterQuery)}>{eventsContext === filterQuery ? "Hide individual events" : "View individual events"}</Button>
         </div>
+        <p id="activity-ranking-help" className="downloads-filter-note">Activity ranking uses the loaded periods and applies before pagination. Comparison rankings require an available equivalent preceding period. Percentage ranking places new activity after comparable positive increases; no percentage is assigned to a zero baseline. Country/title/count controls restore column order.</p>
         {previousSummary && <p className="downloads-filter-note">Groups active only in the comparison period are included with zero current events. Groups sharing the API's exposed country/resource identifiers are combined for comparison.</p>}
       </>}
       <div className="downloads-table-scroll" tabIndex={0} role="region" aria-label="Aggregated download activity table">

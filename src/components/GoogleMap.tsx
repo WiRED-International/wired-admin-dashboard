@@ -108,8 +108,8 @@ const GoogleMapsComponent = ({ downloads, handleViewAllDownloads, googleAPIKey }
                 >
                     <div>
                         <p>
-                            <strong>Date:</strong>{" "}
-                            {new Date(selectedDownload.download_date * 1000).toLocaleDateString()}
+                            <strong>Date (UTC):</strong>{" "}
+                            {new Date(selectedDownload.download_date * 1000).toISOString().slice(0, 10)}
                         </p>
                         {selectedDownload.module ? <p>
                             <strong>Module:</strong> {selectedDownload.module?.name}

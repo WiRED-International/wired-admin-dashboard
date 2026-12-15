@@ -11,12 +11,18 @@ import Button from "@/components/ui/Button";
 import DownloadsNavigation from "@/components/Downloads/DownloadsNavigation";
 import DownloadsFilters from "@/components/Downloads/DownloadsFilters";
 import { downloadFilterParams, downloadMapQuery, readDownloadFilters, validateDownloadFilters } from "@/utils/downloadReporting";
+import { resolveDownloadPeriod } from "@/utils/downloadComparisons";
 import "./Downloads.css";
 
 // Retain the existing map and legacy endpoint; only adapt the shared URL filters.
 export default function AdminDashboard() {
-  const [params] = useSearchParams();
-  const filterQuery = downloadFilterParams(readDownloadFilters(params)).toString();
+  const [params, setParams] = useSearchParams();
+  const now = new Date();
+  const period = resolveDownloadPeriod(params, now);
+  const filterQuery = downloadFilterParams(period.filters).toString();
+  const today = now.toISOString().slice(0, 10);
+  const includesToday = (!period.filters.start_date || period.filters.start_date <= today)
+    && (!period.filters.end_date || period.filters.end_date >= today);
   const [downloads, setDownloads] = useState<ModuleDownloadInterface[]>([]);
   const [googleAPIKey, setGoogleAPIKey] = useState("");
   const [keyError, setKeyError] = useState<string | null>(null);
@@ -25,6 +31,17 @@ export default function AdminDashboard() {
   const [retry, setRetry] = useState(0);
   // The map's onLoad callback is retained; the effect owns fetching to avoid duplicate requests.
   const handleMapLoad = useCallback(() => {}, []);
+  const paramsQuery = params.toString();
+  useEffect(() => {
+    if (!Auth.isSuperAdmin()) return;
+    const source = new URLSearchParams(paramsQuery);
+    const resolved = resolveDownloadPeriod(source);
+    if (resolved.needsDates) {
+      source.set("start_date", resolved.filters.start_date);
+      source.set("end_date", resolved.filters.end_date);
+      setParams(source, { replace: true });
+    }
+  }, [paramsQuery, setParams]);
   useEffect(() => {
     if (!Auth.isSuperAdmin()) return;
     let active = true;
@@ -49,7 +66,12 @@ export default function AdminDashboard() {
   if (!Auth.isSuperAdmin()) return <Navigate to="/exams" replace />;
   return <div className="downloads-page"><PageContainer><div className="downloads">
     <PageHeader title="Downloads Map" subtitle="Explore reported download events around the world" />
-    <DownloadsNavigation /><DownloadsFilters />
+    <DownloadsNavigation />
+    <div className="downloads-period-bar"><div>
+      <p><strong>Selected:</strong> {period.choice === "all" ? "All time (UTC; unbounded)." : `${period.filters.start_date || "Unbounded start"} through ${period.filters.end_date || "Unbounded end"} (UTC, inclusive).`}</p>
+      {includesToday && <p className="downloads-filter-note">This range includes the current partial UTC day.</p>}
+    </div></div>
+    <DownloadsFilters />
     <p>The map shows reported events with coordinates. The table also includes events without coordinates.</p>
     {loading && <p role="status">Loading download markers...</p>}
     {(error || keyError) && <div className="downloads-error" role="alert">{error || keyError} <Button variant="secondary" onClick={() => setRetry(value => value + 1)}>Retry map</Button></div>}

@@ -44,7 +44,7 @@ function text(node) {
   if (typeof node !== 'object') return String(node);
   return Array.isArray(node) ? node.map(text).join('') : text(node.props?.children);
 }
-function harness(file, imports = {}, { query = '', role = 3, props = {} } = {}) {
+function harness(file, imports = {}, { query = '', role = 3, props = {}, globals = {} } = {}) {
   const state = [], effects = [], tasks = [];
   let cursor = 0, params = new URLSearchParams(query);
   const page = load(file, { ...defaults,
@@ -61,7 +61,7 @@ function harness(file, imports = {}, { query = '', role = 3, props = {} } = {}) 
     'react-router-dom': { Navigate: 'redirect', NavLink: 'a', useSearchParams: () => [params, value => { params = new URLSearchParams(value); }] },
     '@/utils/auth': { default: { isSuperAdmin: () => role === 3 }, __esModule: true },
     ...imports,
-  });
+  }, globals);
   function render() { cursor = 0; const tree = page.default(props); while (tasks.length) tasks.shift()(); return tree; }
   function find(predicate) { const node = nodes(render()).find(predicate); assert.ok(node, 'Expected node'); return node; }
   return { render, find, text: () => text(render()), nodes: () => nodes(render()), query: () => params.toString(),
@@ -658,4 +658,202 @@ test('aggregated headers stay visible during loading, empty results and errors; 
   assert.equal(nodes(empty).find(node => node.type === 'td').props.colSpan, 5);
   fail = true; ui.setQuery('country_code=KE'); await ui.settle(); assertHeaders();
   assert.match(text(ui.find(node => node.type === 'tbody')), /report could not be loaded/);
+});
+
+function fixedReportingClock(iso) {
+  const epoch = Date.parse(iso);
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [epoch])); }
+    static now() { return epoch; }
+  }
+  const fixedComparisons = load('src/utils/downloadComparisons.ts', { '@/utils/downloadReporting': utils }, { Date: FixedDate });
+  return { FixedDate, fixedComparisons };
+}
+
+for (const [choice, start, end] of [
+  ['7d', '2024-02-23', '2024-02-29'], ['30d', '2024-01-31', '2024-02-29'],
+  ['today', '2024-03-01', '2024-03-01'], ['all', '', ''],
+]) {
+  test(`map and table resolve ${choice} equivalently without duplicate map requests`, async () => {
+    const { FixedDate, fixedComparisons } = fixedReportingClock('2024-03-01T00:01:00Z');
+    const query = `period=${choice}&country_code=KE&module_id=1&package_id=2`;
+    const mapCalls = [], tableCalls = [];
+    const imports = { '@/utils/downloadComparisons': fixedComparisons };
+    const map = harness('src/pages/AdminDashboard.tsx', { ...imports,
+      '@/api/downloadsApi': { fetchDownloads: async (...args) => { mapCalls.push(args); return []; } },
+      '@/api/googleAPIKey': { fetchGoogleAPIKey: async () => 'synthetic' },
+      '@/components/GoogleMap': { default: 'map', __esModule: true },
+    }, { query, globals: { Date: FixedDate } });
+    const table = harness('src/pages/DownloadsTablePage.tsx', { ...imports,
+      '@/api/downloadReportsAPI': { fetchDownloadSummary: async (...args) => { tableCalls.push(args); return summary; } },
+    }, { query, globals: { Date: FixedDate } });
+    await map.settle(); await table.settle(); await map.settle();
+    assert.equal(mapCalls.length, 1); assert.equal(tableCalls.length, choice === 'all' ? 1 : 2);
+    const mapped = new URLSearchParams(mapCalls[0][0]), current = tableCalls[0][0];
+    assert.equal(current.start_date, start); assert.equal(current.end_date, end);
+    if (start) {
+      assert.equal(Number(mapped.get('start_date')), Date.parse(`${start}T00:00:00Z`) / 1000);
+      assert.equal(Number(mapped.get('end_date')), Date.parse(`${end}T00:00:00Z`) / 1000 + 86399);
+      assert.match(map.text(), new RegExp(`${start} through ${end}.*UTC, inclusive`));
+    } else { assert.equal(mapped.has('start_date'), false); assert.match(map.text(), /All time \(UTC; unbounded\)/); }
+    assert.equal(map.text().includes('current partial UTC day'), ['today', 'all'].includes(choice));
+    for (const key of ['country_code', 'module_id', 'package_id']) assert.equal(mapped.get(key), current[key]);
+    const navigation = harness('src/components/Downloads/DownloadsNavigation.tsx', {}, { query: map.query() });
+    for (const link of navigation.nodes().filter(node => node.type === 'a')) {
+      const resolved = fixedComparisons.resolveDownloadPeriod(new URLSearchParams(link.props.to.search));
+      assert.equal(resolved.filters.start_date, start); assert.equal(resolved.filters.end_date, end);
+      assert.equal(resolved.filters.country_code, 'KE'); assert.equal(resolved.filters.module_id, '1'); assert.equal(resolved.filters.package_id, '2');
+    }
+    assert.match(map.text(), /table also includes events without coordinates/);
+    map.cleanup(); table.cleanup();
+  });
+}
+
+for (const [query, start, end, partial] of [
+  ['period=7d&start_date=2020-01-01&end_date=2020-01-07', '2020-01-01', '2020-01-07', false],
+  ['period=custom&start_date=2024-02-01&end_date=2024-02-29', '2024-02-01', '2024-02-29', false],
+  ['period=all&start_date=2020-01-01&end_date=2020-01-07', '2020-01-01', '2020-01-07', false],
+  ['start_date=2024-02-01', '2024-02-01', '', true],
+  ['end_date=2024-02-29', '', '2024-02-29', false],
+  ['end_date=2024-03-01', '', '2024-03-01', true],
+  ['start_date=2024-03-02', '2024-03-02', '', false],
+]) {
+  test(`map preserves effective custom/bookmarked criteria: ${query}`, async () => {
+    const { FixedDate, fixedComparisons } = fixedReportingClock('2024-03-01T00:01:00Z');
+    const calls = [];
+    const ui = harness('src/pages/AdminDashboard.tsx', {
+      '@/utils/downloadComparisons': fixedComparisons,
+      '@/api/downloadsApi': { fetchDownloads: async (...args) => { calls.push(args); return []; } },
+      '@/api/googleAPIKey': { fetchGoogleAPIKey: async () => 'synthetic' },
+      '@/components/GoogleMap': { default: 'map', __esModule: true },
+    }, { query, globals: { Date: FixedDate } });
+    await ui.settle(); await ui.settle(); assert.equal(calls.length, 1); assert.equal(ui.query(), query);
+    const applied = new URLSearchParams(calls[0][0]);
+    assert.equal(applied.get('start_date'), start ? String(Date.parse(`${start}T00:00:00Z`) / 1000) : null);
+    assert.equal(applied.get('end_date'), end ? String(Date.parse(`${end}T00:00:00Z`) / 1000 + 86399) : null);
+    assert.ok(ui.text().includes(`${start || 'Unbounded start'} through ${end || 'Unbounded end'} (UTC, inclusive)`));
+    assert.equal(ui.text().includes('current partial UTC day'), partial); ui.cleanup();
+  });
+}
+
+for (const [now, start, end] of [
+  ['2024-03-01T00:00:00Z', '2024-02-23', '2024-02-29'],
+  ['2026-03-09T00:01:00Z', '2026-03-02', '2026-03-08'],
+  ['2026-11-02T00:01:00Z', '2026-10-26', '2026-11-01'],
+]) {
+  test(`map preset honors UTC midnight/leap/DST boundary ${now}`, async () => {
+    const { FixedDate, fixedComparisons } = fixedReportingClock(now);
+    const calls = [];
+    const ui = harness('src/pages/AdminDashboard.tsx', {
+      '@/utils/downloadComparisons': fixedComparisons,
+      '@/api/downloadsApi': { fetchDownloads: async query => { calls.push(query); return []; } },
+      '@/api/googleAPIKey': { fetchGoogleAPIKey: async () => 'synthetic' },
+      '@/components/GoogleMap': { default: 'map', __esModule: true },
+    }, { query: 'period=7d', globals: { Date: FixedDate } });
+    await ui.settle(); assert.equal(calls.length, 1);
+    const query = new URLSearchParams(calls[0]);
+    assert.equal(Number(query.get('start_date')), Date.parse(`${start}T00:00:00Z`) / 1000);
+    assert.equal(Number(query.get('end_date')), Date.parse(`${end}T00:00:00Z`) / 1000 + 86399);
+    assert.equal(ui.text().includes('current partial UTC day'), false); ui.cleanup();
+  });
+}
+
+test('popup uses UTC date independent of browser-local date formatting and preserves marker interaction', () => {
+  for (const localZone of ['America/Los_Angeles', 'Pacific/Kiritimati', 'UTC']) {
+    class BrowserDate extends Date {
+      toLocaleDateString(...args) { return super.toLocaleDateString(args[0], { ...args[1], timeZone: localZone }); }
+    }
+    for (const instant of ['2024-03-01T00:01:00Z', '2024-03-01T23:59:00Z']) {
+      const event = { id: 1, latitude: '1.2', longitude: '3.4', download_date: Date.parse(instant) / 1000, module: { name: 'Health' } };
+      let selected = null;
+      const component = load('src/components/GoogleMap.tsx', {
+        react: { useState: () => [selected, value => { selected = value; }], useRef: initial => ({ current: initial }), useCallback: callback => callback, useEffect() {} },
+        '@react-google-maps/api': { GoogleMap: 'google-map', Marker: 'marker', MarkerClusterer: 'clusters', InfoWindow: 'info', useLoadScript: () => ({ isLoaded: true }) },
+      }, { Date: BrowserDate, console: { log() {} } }).default;
+      const props = { downloads: [event], googleAPIKey: 'synthetic', handleViewAllDownloads() {} };
+      const cluster = nodes(component(props)).find(node => node.type === 'clusters');
+      const marker = nodes(cluster.props.children('clusterer')).find(node => node.type === 'marker');
+      assert.equal(marker.props.clusterer, 'clusterer'); marker.props.onClick();
+      const popup = nodes(component(props)).find(node => node.type === 'info');
+      assert.match(text(popup), /Date \(UTC\):.*2024-03-01/); assert.match(text(popup), /Health/);
+      popup.props.onCloseClick(); assert.equal(nodes(component(props)).some(node => node.type === 'info'), false);
+    }
+  }
+});
+const activityFixture = [[1, 200, 100], [2, 30, 10], [3, 50, 0], [4, 5, 10], [5, 0, 30], [6, 10, 10], [7, 0, 0]]
+  .map(([id, current, prior]) => ({ ...group, module: { id, title: `Activity ${id}` }, reported_download_events: current, previous_events: prior }));
+for (const [mode, expected] of [
+  ['volume', '1,3,2,6,4,5,7'], ['increase', '1,3,2,6,7,4,5'],
+  ['percentage', '2,1,3,6,7,4,5'], ['decrease', '5,4,6,7,2,3,1'],
+]) {
+  test(`activity ranking ${mode} handles positive/negative/flat/new/previous-only groups`, () => {
+    const before = JSON.stringify(activityFixture);
+    const sorted = comparisons.sortDownloadActivity(activityFixture, mode);
+    assert.equal(sorted.map(row => row.module.id).join(','), expected);
+    assert.equal(JSON.stringify(activityFixture), before);
+    assert.equal(comparisons.downloadChange(50, 0).label, 'New activity (previously 0)');
+  });
+}
+test('activity tie-breaking is deterministic regardless of input order', () => {
+  const tied = [3, 1, 2].map(id => ({ ...activityFixture[0], module: { id, title: `Tie ${id}` } }));
+  for (const mode of ['volume', 'increase', 'percentage', 'decrease']) {
+    const a = comparisons.sortDownloadActivity(tied, mode).map(row => row.module.id).join(',');
+    const b = comparisons.sortDownloadActivity([...tied].reverse(), mode).map(row => row.module.id).join(',');
+    assert.equal(a, b); assert.equal(a, '1,2,3');
+  }
+});
+function activityRows(ui) {
+  const body = ui.nodes().find(node => node.type === 'tbody');
+  return nodes(body).filter(node => node.type === 'tr').map(text);
+}
+test('activity control ranks before pagination, resets page, preserves filters and makes no requests', async () => {
+  const currentGroups = Array.from({ length: 30 }, (_, index) => ({ ...group, module: { id: index + 1, title: `Module ${index + 1}:` }, reported_download_events: 100 - index }));
+  currentGroups.push({ ...group, module: { id: 32, title: 'New module:' }, reported_download_events: 1 });
+  const priorGroups = currentGroups.slice(0, 30).map((row, index) => ({ ...row, reported_download_events: row.reported_download_events - index - 1 }));
+  priorGroups.push({ ...group, module: { id: 31, title: 'Previous only:' }, reported_download_events: 500 });
+  const calls = [], query = 'start_date=2026-11-08&end_date=2026-11-14&country_code=KE&module_id=1&package_id=2';
+  const ui = harness('src/pages/DownloadsTablePage.tsx', { '@/api/downloadReportsAPI': { fetchDownloadSummary: async (...args) => {
+    calls.push(args); return { ...summary, groups: args[0].start_date === '2026-11-08' ? currentGroups : priorGroups };
+  } } }, { query });
+  await ui.settle(); assert.equal(calls.length, 2);
+  const control = () => ui.find(node => node.type === 'select' && node.props['aria-describedby'] === 'activity-ranking-help');
+  assert.equal(control().props.value, 'volume'); assert.match(activityRows(ui)[0], /Module 1:/);
+  ui.click('Next groups'); assert.match(ui.text(), /Group page 2 of 2/);
+  for (const [mode, first] of [['increase', 'Module 30:'], ['percentage', 'Module 30:'], ['decrease', 'Previous only:'], ['volume', 'Module 1:']]) {
+    control().props.onChange({ target: { value: mode } }); await ui.settle();
+    assert.ok(activityRows(ui)[0].includes(first)); assert.match(ui.text(), /Group page 1 of 2/);
+    assert.equal(calls.length, 2); assert.equal(ui.query(), query);
+  }
+  control().props.onChange({ target: { value: 'percentage' } }); ui.click('Next groups');
+  assert.ok(activityRows(ui).some(row => /New module:.*New activity \(previously 0\)/.test(row)));
+  assert.ok(!ui.text().includes('Infinity')); ui.cleanup();
+});
+test('comparison ranking stays disabled for all-time, open-ended and failed comparisons', async () => {
+  for (const query of ['', 'start_date=2026-11-08', 'start_date=2026-11-08&end_date=2026-11-14']) {
+    const ui = harness('src/pages/DownloadsTablePage.tsx', { '@/api/downloadReportsAPI': { fetchDownloadSummary: async filters => {
+      if (filters.start_date === '2026-11-01') throw new Error('Comparison failed');
+      return summary;
+    } } }, { query });
+    await ui.settle();
+    const control = ui.find(node => node.type === 'select' && node.props['aria-describedby'] === 'activity-ranking-help');
+    for (const option of nodes(control).filter(node => node.type === 'option' && ['increase', 'percentage', 'decrease'].includes(node.props.value))) assert.equal(option.props.disabled, true);
+    assert.equal(control.props.value, 'volume');
+    assert.ok(!activityRows(ui).some(row => row.includes('New activity'))); ui.cleanup();
+  }
+});
+test('pending or subsequently unavailable comparison data is never treated as zero', async () => {
+  let complete;
+  const calls = [];
+  const ui = harness('src/pages/DownloadsTablePage.tsx', { '@/api/downloadReportsAPI': { fetchDownloadSummary: async (...args) => {
+    calls.push(args);
+    return args[0].start_date === '2026-11-01' ? new Promise(resolve => { complete = resolve; }) : summary;
+  } } }, { query: 'start_date=2026-11-08&end_date=2026-11-14' });
+  await ui.settle();
+  const control = () => ui.find(node => node.type === 'select' && node.props['aria-describedby'] === 'activity-ranking-help');
+  assert.ok(nodes(control()).filter(node => node.type === 'option' && node.props.value !== 'volume').every(node => node.props.disabled));
+  assert.match(ui.text(), /Loading comparison/); assert.ok(!activityRows(ui).some(row => /New activity/.test(row)));
+  complete(summary); await ui.settle(); control().props.onChange({ target: { value: 'percentage' } });
+  assert.equal(control().props.value, 'percentage'); assert.equal(calls.length, 2);
+  ui.setQuery(''); await ui.settle(); assert.equal(control().props.value, 'volume');
+  assert.ok(activityRows(ui).every(row => !row.includes('New activity'))); ui.cleanup();
 });
