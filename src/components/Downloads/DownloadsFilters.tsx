@@ -7,7 +7,7 @@ import type { DownloadFilters } from "@/interfaces/DownloadReport";
 import { downloadFilterParams, readDownloadFilters, validateDownloadFilters } from "@/utils/downloadReporting";
 import countries from "@/utils/countryNames.json";
 
-export default function DownloadsFilters() {
+export default function DownloadsFilters({ hideDates = false }: { hideDates?: boolean }) {
   const [params, setParams] = useSearchParams();
   const serialized = downloadFilterParams(readDownloadFilters(params)).toString();
   const [filters, setFilters] = useState(() => readDownloadFilters(params));
@@ -40,8 +40,9 @@ export default function DownloadsFilters() {
       setParams(updated);
     }
   }}>
-    <label>Start date (UTC)<input type="date" value={filters.start_date} onChange={event => update("start_date", event.target.value)} /></label>
+    {!hideDates && <><label>Start date (UTC)<input type="date" value={filters.start_date} onChange={event => update("start_date", event.target.value)} /></label>
     <label>End date (UTC, inclusive)<input type="date" value={filters.end_date} onChange={event => update("end_date", event.target.value)} /></label>
+    </>}
     <label>Country<select value={filters.country_code} onChange={event => update("country_code", event.target.value)}>
       <option value="">All countries</option>
       {filters.country_code && !countries.some(country => country.code === filters.country_code) && <option value={filters.country_code}>{filters.country_code}</option>}
@@ -50,7 +51,7 @@ export default function DownloadsFilters() {
     <label>Module<select value={filters.module_id} onChange={event => update("module_id", event.target.value)}>{resourceOptions("modules", filters.module_id)}</select></label>
     <label>Package<select value={filters.package_id} onChange={event => update("package_id", event.target.value)}>{resourceOptions("packages", filters.package_id)}</select></label>
     <div className="downloads-filter-actions"><Button type="submit">Apply filters</Button><Button variant="secondary" onClick={() => { setFilters(readDownloadFilters(new URLSearchParams())); setError(null); setParams(new URLSearchParams()); }}>Clear filters</Button></div>
-    <p className="downloads-filter-note">Both dates include the full UTC day. All selected filters are combined.</p>
+    <p className="downloads-filter-note">{hideDates ? "Country, module, and package filters apply to both fixed screening windows. Clear filters also clears the saved ordinary selection." : "Both dates include the full UTC day. All selected filters are combined."}</p>
     {catalogError && <p className="downloads-filter-note" role="status">Module/package choices could not be loaded. Existing ID filters are retained; reload to retry the choices.</p>}
     {error && <p className="downloads-error" role="alert">{error}</p>}
   </form>;

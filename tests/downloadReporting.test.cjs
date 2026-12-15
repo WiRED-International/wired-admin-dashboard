@@ -307,7 +307,7 @@ test('Downloads table, filters and event details fit 900, 768, 390 and 360px wit
     for (const name of ['PageContainer', 'PageHeader', 'Button']) imports[`@/components/ui/${name}`] = { default: load(`src/components/ui/${name}.tsx`).default, __esModule: true };
     for (const name of ['DownloadsNavigation', 'DownloadsFilters']) imports[`@/components/Downloads/${name}`] = { default: load(`src/components/Downloads/${name}.tsx`, imports).default, __esModule: true };
     const longGroup = { ...group, module: { id: 1, title: 'LongUnbrokenModuleTitle'.repeat(12) } };
-    const state = [{ ...summary, groups: [longGroup] }, null, false, 0, null, 1, { ...summary, groups: [] }, null, false]; let cursor = 0;
+    const state = [false, { ...summary, groups: [longGroup] }, null, false, 0, null, 1, { ...summary, groups: [] }, null, false]; let cursor = 0;
     const page = load('src/pages/DownloadsTablePage.tsx', { ...imports,
       react: { ...staticReact, useState: initial => { const index = cursor++; return [index < state.length ? state[index] : typeof initial === 'function' ? initial() : initial, () => {}]; } },
     }).default;
@@ -316,9 +316,11 @@ test('Downloads table, filters and event details fit 900, 768, 390 and 360px wit
       react: { ...staticReact, useState: () => [eventState[eventCursor++], () => {}] },
     }).default;
     const markup = renderToStaticMarkup(page());
+    cursor = 0; state[0] = true;
+    const meaningfulMarkup = renderToStaticMarkup(page());
     const eventMarkup = renderToStaticMarkup(React.createElement(EventPage, { filterQuery: params.toString() }));
     const css = fs.readFileSync(path.join(__dirname, '../src/pages/Downloads.css'), 'utf8');
-    const fixture = `<html><head><meta charset="utf-8"><style>body{margin:0}*{box-sizing:border-box}${css}</style></head><body><div style="display:flex"><aside style="width:64px;flex-shrink:0"></aside><main style="min-width:0;flex:1">${markup}<div class="downloads-page"><div style="padding:16px"><div class="downloads">${eventMarkup}</div></div></div></main></div></body></html>`;
+    const fixture = `<html><head><meta charset="utf-8"><style>body{margin:0}*{box-sizing:border-box}${css}</style></head><body><div style="display:flex"><aside style="width:64px;flex-shrink:0"></aside><main style="min-width:0;flex:1">${markup}${meaningfulMarkup}<div class="downloads-page"><div style="padding:16px"><div class="downloads">${eventMarkup}</div></div></div></main></div></body></html>`;
     const script = `Promise.all([900,768,390,360].flatMap(width=>[64,220].map(sidebar=>new Promise(resolve=>{
       const frame=document.createElement('iframe');frame.style.cssText='border:0;width:'+width+'px;height:2400px';
       frame.onload=()=>{const doc=frame.contentDocument,win=frame.contentWindow;
@@ -330,14 +332,14 @@ test('Downloads table, filters and event details fit 900, 768, 390 and 360px wit
     const target = path.join(temp, 'layout.html');
     fs.writeFileSync(target, `<html><body><script>${script}</script></body></html>`);
     const output = await new Promise((resolve, reject) => {
-      const child = spawn(chrome, ['--headless', '--no-first-run', '--disable-extensions', `--user-data-dir=${path.join(temp, 'profile')}`, '--dump-dom', '--virtual-time-budget=4000', pathToFileURL(target).href], { windowsHide: true, signal: context.signal });
+      const child = spawn(chrome, ['--headless', '--disable-gpu', '--no-first-run', '--disable-extensions', `--user-data-dir=${path.join(temp, 'profile')}`, '--dump-dom', '--virtual-time-budget=4000', pathToFileURL(target).href], { windowsHide: true, signal: context.signal });
       let stdout = '', stderr = ''; child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
       child.on('error', reject); child.on('close', code => code === 0 ? resolve(stdout) : reject(new Error(stderr.slice(-1000))));
     });
     const match = output.match(/id="results" data-results="([^"]+)"/); assert.ok(match, 'Expected browser measurements');
     const results = JSON.parse(Buffer.from(match[1], 'base64').toString());
     console.log('Downloads responsive measurements:', JSON.stringify(results));
-    for (const result of results) { assert.equal(result.scroll, result.viewport, JSON.stringify(result)); assert.deepEqual(result.overflow, []); assert.ok(result.focus); assert.equal(result.tables, 2); }
+    for (const result of results) { assert.equal(result.scroll, result.viewport, JSON.stringify(result)); assert.deepEqual(result.overflow, []); assert.ok(result.focus); assert.equal(result.tables, 3); }
   } finally {
     assert.ok(path.resolve(temp).startsWith(path.resolve(os.tmpdir()) + path.sep));
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -435,9 +437,9 @@ test('unrepresentable comparisons are identified rather than approximated', () =
 
 test('download changes handle increases, decreases, unchanged counts and zero baselines without infinity', () => {
   for (const [current, prior, direction, label] of [
-    [15, 10, 'up', '50% increase'], [5, 10, 'down', '50% decrease'], [0, 10, 'down', '100% decrease'],
-    [10, 10, 'flat', 'No change (0%)'], [0, 0, 'flat', 'No change (0%)'], [5, 0, 'up', 'New activity (previously 0)'],
-    [100001, 100000, 'up', '<0.1% increase'], [99999, 100000, 'down', '<0.1% decrease'],
+    [15, 10, 'up', '+5'], [5, 10, 'down', '\u22125'], [0, 10, 'down', '\u221210'],
+    [10, 10, 'flat', '0'], [0, 0, 'flat', '0'], [5, 0, 'up', '+5'],
+    [100001, 100000, 'up', '+1'], [99999, 100000, 'down', '\u22121'],
   ]) {
     const change = comparisons.downloadChange(current, prior);
     assert.equal(change.direction, direction); assert.equal(change.label, label); assert.doesNotMatch(change.label, /Infinity|NaN/);
@@ -464,7 +466,7 @@ test('missing comparison groups are zero and disappeared current groups show a f
   assert.equal(rows.length, 3); assert.equal(rows[0].reported_download_events, 12);
   assert.equal(rows.find(row => row.module.id === 3).previous_events, 0);
   assert.equal(rows.find(row => row.module.id === 2).reported_download_events, 0);
-  assert.equal(comparisons.downloadChange(0, rows.find(row => row.module.id === 2).previous_events).label, '100% decrease');
+  assert.equal(comparisons.downloadChange(0, rows.find(row => row.module.id === 2).previous_events).label, '\u22129');
   const historical = comparisons.compareDownloadGroups([group, group], [{ ...group, reported_download_events: 2 }, { ...group, reported_download_events: 3 }], 'country', 'ASC');
   assert.equal(historical.length, 1); assert.equal(historical[0].reported_download_events, 24); assert.equal(historical[0].previous_events, 5);
   assert.equal(group.reported_download_events, 12, 'Comparison must not mutate API responses');
@@ -530,7 +532,7 @@ test('comparison requests use identical geographic/resource filters and render p
   await ui.settle(); assert.equal(calls.length, 2);
   assert.equal(calls[1][0].start_date, '2026-11-01'); assert.equal(calls[1][0].end_date, '2026-11-07');
   for (const key of ['country_code', 'module_id', 'package_id']) assert.equal(calls[0][0][key], calls[1][0][key]);
-  assert.match(ui.text(), /100% increase/); assert.match(ui.text(), /100% decrease/); assert.match(ui.text(), /New activity \(previously 0\)/);
+  assert.match(ui.text(), /Difference: \+6/); assert.match(ui.text(), /Difference: \u2212/); assert.doesNotMatch(ui.text(), /New activity|%/);
   assert.match(ui.text(), /Stopped activity/); assert.match(ui.text(), /2026-11-01 through 2026-11-07/);
   assert.equal(ui.nodes().some(node => node.type === 'event-details'), false);
 });
@@ -543,13 +545,13 @@ test('a failed comparison preserves current counts and never treats an unavailab
   } } }, { query: 'start_date=2026-11-08&end_date=2026-11-14' });
   await ui.settle(); assert.match(ui.text(), /Total reported download events15/); assert.match(ui.text(), /Baseline unavailable/);
   assert.doesNotMatch(ui.text(), /New activity|% increase|% decrease/);
-  failed = false; ui.click('Retry comparison'); await ui.settle(); assert.match(ui.text(), /No change \(0%\)/);
+  failed = false; ui.click('Retry comparison'); await ui.settle(); assert.match(ui.text(), /Difference: 0/);
 });
 
 test('rapid filter changes abort both period requests and suppress stale baseline successes and errors', async () => {
   const requests = [];
   const ui = harness('src/pages/DownloadsTablePage.tsx', { '@/api/downloadReportsAPI': { fetchDownloadSummary: (...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })) } }, { query: 'start_date=2026-11-08&end_date=2026-11-14' });
-  ui.render(); requests[0].resolve(summary); requests[1].resolve(summary); await ui.settle(); assert.match(ui.text(), /No change/);
+  ui.render(); requests[0].resolve(summary); requests[1].resolve(summary); await ui.settle(); assert.match(ui.text(), /Difference: 0/);
   ui.setQuery('start_date=2026-10-08&end_date=2026-10-14&country_code=US');
   assert.doesNotMatch(text(ui.render()), /Total reported download events15/, 'Never show old totals under new period labels');
   ui.setQuery('start_date=2026-09-08&end_date=2026-09-14&country_code=KE'); ui.render();
@@ -557,7 +559,7 @@ test('rapid filter changes abort both period requests and suppress stale baselin
   requests[4].resolve({ ...summary, groups: [{ ...group, reported_download_events: 12 }] });
   requests[5].resolve({ ...summary, groups: [{ ...group, reported_download_events: 6 }] }); await ui.settle();
   requests[2].resolve({ ...summary, total_records: 999 }); requests[3].reject(new Error('Stale baseline failure')); await ui.settle();
-  assert.match(ui.text(), /100% increase/); assert.doesNotMatch(ui.text(), /999|Stale baseline failure/);
+  assert.match(ui.text(), /Difference: \+/); assert.doesNotMatch(ui.text(), /999|Stale baseline failure/);
 });
 
 test('open-ended custom reports retain their existing scope but do not request invented comparison periods', async () => {
@@ -608,13 +610,13 @@ test('selecting All time clears dates, retains geographic/resource filters and s
     query: 'period=7d&start_date=2026-11-14&end_date=2026-11-20&country_code=KE&module_id=1&package_id=2&sort_by=country&sort_dir=ASC',
   });
   await ui.settle(); assert.equal(calls.length, 2);
-  ui.find(node => node.type === 'select' && node.props.value !== 'country' && node.props.value !== 'ASC').props.onChange({ target: { value: 'all' } });
+  ui.find(node => node.type === 'select' && node.props.value === 'custom').props.onChange({ target: { value: 'all' } });
   await ui.settle(); assert.equal(calls.length, 3);
   const params = new URLSearchParams(ui.query()); assert.equal(params.get('period'), 'all');
   assert.equal(params.has('start_date'), false); assert.equal(params.has('end_date'), false);
   for (const [key, value] of [['country_code', 'KE'], ['module_id', '1'], ['package_id', '2'], ['sort_by', 'country'], ['sort_dir', 'ASC']]) assert.equal(params.get(key), value);
   assert.equal(calls[2][0].start_date, ''); assert.equal(calls[2][0].end_date, '');
-  assert.match(ui.text(), /Not applicable/); assert.doesNotMatch(ui.text(), /No change \(0%\)/);
+  assert.match(ui.text(), /Not applicable/); assert.doesNotMatch(ui.text(), /Difference: 0/);
 });
 
 test('opening an explicit historical date URL preserves it and compares its preceding period', async () => {
@@ -649,7 +651,7 @@ test('aggregated headers stay visible during loading, empty results and errors; 
   } } });
   const assertHeaders = () => {
     const headers = ui.nodes().filter(node => node.type === 'th').map(text).join(' ');
-    for (const label of ['Country', 'Module or package title', 'Resource type', 'Reported downloads (events)', 'Change']) assert.ok(headers.includes(label));
+    for (const label of ['Country', 'Module or package title', 'Resource type', 'Reported downloads (events)', 'Period comparison']) assert.ok(headers.includes(label));
   };
   assertHeaders(); await ui.settle(); assertHeaders();
   const empty = ui.find(node => node.type === 'tbody');
@@ -784,14 +786,14 @@ const activityFixture = [[1, 200, 100], [2, 30, 10], [3, 50, 0], [4, 5, 10], [5,
   .map(([id, current, prior]) => ({ ...group, module: { id, title: `Activity ${id}` }, reported_download_events: current, previous_events: prior }));
 for (const [mode, expected] of [
   ['volume', '1,3,2,6,4,5,7'], ['increase', '1,3,2,6,7,4,5'],
-  ['percentage', '2,1,3,6,7,4,5'], ['decrease', '5,4,6,7,2,3,1'],
+  ['percentage', '2,1,6,4,5,3,7'], ['decrease', '5,4,6,7,2,3,1'],
 ]) {
   test(`activity ranking ${mode} handles positive/negative/flat/new/previous-only groups`, () => {
     const before = JSON.stringify(activityFixture);
     const sorted = comparisons.sortDownloadActivity(activityFixture, mode);
     assert.equal(sorted.map(row => row.module.id).join(','), expected);
     assert.equal(JSON.stringify(activityFixture), before);
-    assert.equal(comparisons.downloadChange(50, 0).label, 'New activity (previously 0)');
+    assert.equal(comparisons.downloadChange(50, 0).label, '+50');
   });
 }
 test('activity tie-breaking is deterministic regardless of input order', () => {
@@ -825,7 +827,7 @@ test('activity control ranks before pagination, resets page, preserves filters a
     assert.equal(calls.length, 2); assert.equal(ui.query(), query);
   }
   control().props.onChange({ target: { value: 'percentage' } }); ui.click('Next groups');
-  assert.ok(activityRows(ui).some(row => /New module:.*New activity \(previously 0\)/.test(row)));
+  assert.ok(activityRows(ui).some(row => /New module:.*Difference: \+1/.test(row)));
   assert.ok(!ui.text().includes('Infinity')); ui.cleanup();
 });
 test('comparison ranking stays disabled for all-time, open-ended and failed comparisons', async () => {
@@ -856,4 +858,180 @@ test('pending or subsequently unavailable comparison data is never treated as ze
   assert.equal(control().props.value, 'percentage'); assert.equal(calls.length, 2);
   ui.setQuery(''); await ui.settle(); assert.equal(control().props.value, 'volume');
   assert.ok(activityRows(ui).every(row => !row.includes('New activity'))); ui.cleanup();
+});
+function selectMode(ui, value = 'meaningful') {
+  ui.find(node => node.type === 'select' && ['ordinary', 'meaningful'].includes(node.props.value)).props.onChange({ target: { value } });
+}
+function screeningSummary(filters, groups) {
+  return { ...summary, groups, total_records: groups.reduce((n, row) => n + row.reported_download_events, 0),
+    period: { timezone: 'UTC', start_inclusive: Date.parse(`${filters.start_date}T00:00:00Z`) / 1000,
+      end_exclusive: Date.parse(`${filters.end_date}T00:00:00Z`) / 1000 + 86400 } };
+}
+function screeningHarness(respond, query = '') {
+  const { FixedDate, fixedComparisons } = fixedReportingClock('2026-12-15T12:00:00Z');
+  return harness('src/pages/DownloadsTablePage.tsx', {
+    '@/utils/downloadComparisons': fixedComparisons,
+    '@/api/downloadReportsAPI': { fetchDownloadSummary: respond },
+  }, { query, globals: { Date: FixedDate } });
+}
+for (const [prior, current, difference] of [[1, 3, '+2'], [0, 4, '+4'], [3, 1, '\u22122']]) {
+  test(`ordinary rendered comparison ${prior} to ${current} is neutral and absolute`, async () => {
+    const ui = harness('src/pages/DownloadsTablePage.tsx', { '@/api/downloadReportsAPI': {
+      fetchDownloadSummary: async filters => ({ ...summary, groups: [{ ...group, reported_download_events: filters.start_date === '2026-12-08' ? current : prior }] }),
+    } }, { query: 'start_date=2026-12-08&end_date=2026-12-14' });
+    await ui.settle();
+    const row = activityRows(ui)[0];
+    assert.ok(row.includes(`Difference: ${difference}`)); assert.ok(row.includes(`Current: ${current}`)); assert.ok(row.includes(`Previous: ${prior}`));
+    assert.match(ui.text(), /Period comparison/); assert.doesNotMatch(row, /%|New activity|significant/);
+    assert.ok(!ui.nodes().some(node => /downloads-change-(up|down)|downloads-potential-activity/.test(node.props?.className ?? '')));
+    assert.ok(!ui.nodes().some(node => node.props?.size === 16)); ui.cleanup();
+  });
+}
+test('percentage ranking puts every eligible baseline before low and zero baselines', () => {
+  const rows = [[1, 3, 1], [2, 4, 0], [3, 1, 5], [4, 10, 5], [5, 20, 4]]
+    .map(([id, current, previous_events]) => ({ ...group, module: { id, title: '' }, reported_download_events: current, previous_events }));
+  const ranked = comparisons.sortDownloadActivity(rows, 'percentage');
+  assert.deepEqual(Array.from(ranked.slice(0, 2), row => row.module.id), [4, 3]);
+  assert.ok(ranked.slice(2).every(row => row.previous_events < 5));
+});
+for (const [current, historical, expected, label] of [
+  [3, 5, 7 / 6, 'Below activity thresholds'], [4, 0, 0, 'Below activity thresholds'],
+  [20, 20, 14 / 3, 'Potential significant increase'], [25, 0, 0, 'Potential significant new activity'],
+  [60, 85, 119 / 6, 'Potential significant increase'], [63, 90, 21, 'Potential significant increase'],
+  [62, 90, 21, 'Below activity thresholds'], [19, 0, 0, 'Below activity thresholds'],
+  [25, null, null, 'Detection unavailable'],
+]) {
+  test(`screening rendered C=${current}, H=${historical}: ${label}`, async () => {
+    const assessment = comparisons.assessDownloadActivity(current, historical);
+    assert.equal(assessment.label, label);
+    if (expected === null) assert.equal(assessment.expected, null);
+    else assert.ok(Math.abs(assessment.expected - expected) < 1e-12);
+    const ui = screeningHarness(async filters => {
+      const observation = filters.start_date === '2026-12-08';
+      if (!observation && historical === null) throw new Error('Unavailable history');
+      return screeningSummary(filters, [{ ...group, reported_download_events: observation ? current : historical }]);
+    });
+    selectMode(ui); await ui.settle();
+    assert.ok(activityRows(ui)[0].includes(label)); assert.doesNotMatch(activityRows(ui)[0], /Infinity|NaN|%/);
+    const cells = nodes(ui.nodes().find(node => node.type === 'tbody')).filter(node => node.type === 'td').map(text);
+    assert.equal(cells[3], String(current)); assert.equal(cells[4], historical === null ? 'Unavailable' : String(historical));
+    assert.equal(cells[5], expected === null ? 'Unavailable' : expected.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+    assert.equal(cells[6], expected === null ? 'Unavailable' : comparisons.signedDownloadCount(current - expected));
+    assert.equal(ui.nodes().some(node => node.props?.className === 'downloads-potential-activity'), label.startsWith('Potential'));
+    assert.match(ui.text(), /Historical coverage is unverified/); assert.match(ui.text(), /not clinically or statistically validated/);
+    ui.cleanup();
+  });
+}
+for (const [now, start, end, historicalStart, historicalEnd] of [
+  ['2026-12-15T00:00:00Z', '2026-12-08', '2026-12-14', '2026-11-08', '2026-12-07'],
+  ['2027-01-03T23:59:59Z', '2026-12-27', '2027-01-02', '2026-11-27', '2026-12-26'],
+  ['2024-03-01T00:00:00Z', '2024-02-23', '2024-02-29', '2024-01-24', '2024-02-22'],
+]) {
+  test(`screening windows have exactly 7 and 30 disjoint UTC days: ${now}`, () => {
+    const windows = comparisons.meaningfulDownloadWindows(new Date(now));
+    assert.equal(windows.observation.start_date, start); assert.equal(windows.observation.end_date, end);
+    assert.equal(windows.historical.start_date, historicalStart); assert.equal(windows.historical.end_date, historicalEnd);
+    assert.equal(Date.parse(start) - Date.parse(historicalStart), 30 * 86400000);
+    assert.equal(Date.parse(start) - Date.parse(historicalEnd), 86400000);
+    assert.equal(Date.parse(end) - Date.parse(start), 6 * 86400000);
+  });
+}
+test('screening decisions use unrounded expectations at count, excess and ratio boundaries', () => {
+  assert.equal(comparisons.assessDownloadActivity(20, 43).qualifies, false); // excess < 10, ratio < 3
+  assert.equal(comparisons.assessDownloadActivity(20, 42).qualifies, false); // excess >= 10, ratio fails
+  assert.equal(comparisons.assessDownloadActivity(21, 30).qualifies, true); // exact ratio
+  assert.equal(comparisons.assessDownloadActivity(20, 29).qualifies, false); // E=6.766..., exceeds the exact threefold boundary
+  assert.equal(comparisons.assessDownloadActivity(20, 28).qualifies, true);
+  for (const bad of [null, -1, NaN, Infinity, 0.5]) assert.equal(comparisons.assessDownloadActivity(25, bad).label, 'Detection unavailable');
+});
+test('screening mode preserves ordinary dates and filters, with clear fixed dates and no ordinary comparison', async () => {
+  const calls = [], query = 'start_date=2020-01-01&end_date=2020-01-07&country_code=KE&module_id=1&package_id=2';
+  const ui = screeningHarness(async (...args) => { calls.push(args); return screeningSummary(args[0], []); }, query);
+  await ui.settle(); selectMode(ui); await ui.settle();
+  assert.equal(ui.query(), query); assert.equal(calls.length, 4);
+  assert.equal(calls[2][0].start_date, '2026-12-08'); assert.equal(calls[2][0].end_date, '2026-12-14');
+  assert.equal(calls[3][0].start_date, '2026-11-08'); assert.equal(calls[3][0].end_date, '2026-12-07');
+  for (const index of [2, 3]) for (const key of ['country_code', 'module_id', 'package_id']) assert.equal(calls[index][0][key], calls[0][0][key]);
+  assert.match(ui.text(), /2026-12-08 through 2026-12-14/); assert.match(ui.text(), /2026-11-08 through 2026-12-07/);
+  assert.doesNotMatch(ui.text(), /Reporting period|Period comparison/);
+  assert.equal(ui.find(node => node.type === 'filters').props.hideDates, true);
+  selectMode(ui, 'ordinary'); await ui.settle(); assert.equal(ui.query(), query);
+  assert.equal(calls[4][0].start_date, '2020-01-01'); assert.equal(calls[5][0].start_date, '2019-12-25');
+  assert.equal(ui.find(node => node.type === 'filters').props.hideDates, false); ui.cleanup();
+});
+test('detection filters hide dates while retaining saved dates on country changes', async () => {
+  const ui = harness('src/components/Downloads/DownloadsFilters.tsx', {
+    '@/api/modulesAPI': { fetchModuleAndPackageInfo: async () => ({ modules: [], packages: [] }) },
+    '@/utils/countryNames.json': [{ code: 'KE', name: 'Kenya' }],
+  }, { query: 'start_date=2020-01-01&end_date=2020-01-07', props: { hideDates: true } });
+  await ui.settle(); assert.equal(ui.nodes().filter(node => node.type === 'input').length, 0);
+  ui.nodes().find(node => node.type === 'select').props.onChange({ target: { value: 'KE' } });
+  ui.find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  const params = new URLSearchParams(ui.query()); assert.equal(params.get('country_code'), 'KE'); assert.equal(params.get('start_date'), '2020-01-01');
+});
+test('empty historical success is zero recorded history; invalid, incomplete and failed history stay unavailable', async () => {
+  for (const outcome of ['empty', 'failed', 'wrong-period', 'incomplete', 'invalid-count']) {
+    const ui = screeningHarness(async filters => {
+      if (filters.start_date === '2026-12-08') return screeningSummary(filters, [{ ...group, reported_download_events: 25 }]);
+      if (outcome === 'failed') throw new Error('History failed');
+      const result = screeningSummary(filters, []);
+      if (outcome === 'wrong-period') result.period.start_inclusive++;
+      if (outcome === 'incomplete') result.total_records = 1;
+      if (outcome === 'invalid-count') result.groups = [{ ...group, reported_download_events: -1 }];
+      return result;
+    });
+    selectMode(ui); await ui.settle();
+    assert.ok(activityRows(ui)[0].includes(outcome === 'empty' ? 'Potential significant new activity' : 'Detection unavailable'));
+    assert.match(ui.text(), /Historical coverage is unverified/); ui.cleanup();
+  }
+});
+test('pending detection and stale requests never fabricate zero or overwrite changed filters', async () => {
+  const requests = [];
+  const ui = screeningHarness((...args) => new Promise((resolve, reject) => requests.push({ args, resolve, reject })));
+  selectMode(ui); ui.render();
+  requests[1].resolve(screeningSummary(requests[1].args[0], [{ ...group, reported_download_events: 25 }])); await ui.settle();
+  assert.match(activityRows(ui)[0], /Detection unavailable/); assert.doesNotMatch(activityRows(ui)[0], /Potential/);
+  ui.setQuery('country_code=UG'); assert.doesNotMatch(text(ui.render()), /Potential significant/);
+  assert.equal(requests[1].args[3].aborted, true); assert.equal(requests[2].args[3].aborted, true);
+  requests[2].resolve(screeningSummary(requests[2].args[0], []));
+  requests[0].reject(new Error('Stale ordinary request'));
+  requests[3].resolve(screeningSummary(requests[3].args[0], [{ ...group, reported_download_events: 3 }]));
+  requests[4].resolve(screeningSummary(requests[4].args[0], [])); await ui.settle();
+  assert.match(activityRows(ui)[0], /Below activity thresholds/); assert.doesNotMatch(ui.text(), /Potential significant|Stale ordinary/); ui.cleanup();
+});
+test('meaningful ranking precedes pagination, retains history-only and combined groups with stable ties', async () => {
+  const current = Array.from({ length: 29 }, (_, i) => ({ ...group, module: { id: i + 1, title: `Ordinary ${i}:` }, reported_download_events: 100 }));
+  current.push({ ...group, module: { id: 99, title: 'Qualifying:' }, package: { id: 4, title: 'Combined' }, event_type: 'module_and_package', reported_download_events: 25 });
+  const historical = current.slice(0, 29).map(row => ({ ...row, reported_download_events: 1000 }));
+  historical.push({ ...group, module: { id: 100, title: 'History only:' }, reported_download_events: 50 });
+  const rows = comparisons.compareDownloadGroups(current, historical, 'count', 'DESC');
+  const sorted = comparisons.sortMeaningfulDownloadActivity(rows);
+  assert.equal(sorted[0].module.id, 99); assert.equal(sorted.length, 31);
+  assert.equal(sorted[0].package.id, 4); assert.equal(sorted[0].event_type, 'module_and_package');
+  assert.equal(sorted.find(row => row.module.id === 100).reported_download_events, 0);
+  assert.equal(sorted.map(comparisons.downloadGroupKey).join(), comparisons.sortMeaningfulDownloadActivity([...rows].reverse()).map(comparisons.downloadGroupKey).join());
+  const ui = screeningHarness(async filters => screeningSummary(filters, filters.start_date === '2026-12-08' ? current : historical));
+  selectMode(ui); await ui.settle(); assert.match(activityRows(ui)[0], /Qualifying:.*Combined/);
+  assert.equal(ui.find(node => node.type === 'select' && node.props['aria-describedby'] === 'activity-ranking-help').props.value, 'increase');
+  ui.click('Next groups'); assert.match(ui.text(), /Group page 2 of 2/);
+  assert.equal(activityRows(ui).length, 6); ui.cleanup();
+});
+
+test('meaningful ranking orders excess within qualifying and below-threshold classes', () => {
+  const rows = [[4, 25, 0], [3, 63, 90], [2, 19, 0], [1, 4, 0], [5, 25, 0]]
+    .map(([id, current, previous_events]) => ({ ...group, module: { id, title: '' }, reported_download_events: current, previous_events }));
+  assert.equal(comparisons.sortMeaningfulDownloadActivity(rows).map(row => row.module.id).join(), '3,4,5,2,1');
+});
+test('failed or inconsistent current responses never produce a detection assessment', async () => {
+  for (const failed of [true, false]) {
+    const ui = screeningHarness(async filters => {
+      if (filters.start_date === '2026-12-08') {
+        if (failed) throw new Error('Current unavailable');
+        return { ...screeningSummary(filters, [{ ...group, reported_download_events: 25 }]), total_records: 26 };
+      }
+      return screeningSummary(filters, []);
+    });
+    selectMode(ui); await ui.settle(); assert.match(ui.text(), /Detection unavailable/);
+    assert.doesNotMatch(activityRows(ui).join(), /Potential significant|Below activity thresholds/); ui.cleanup();
+  }
 });

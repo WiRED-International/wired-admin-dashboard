@@ -67,23 +67,65 @@ export function compareDownloadGroups(current: SummaryGroup[], previous: Summary
   });
 }
 
-export function downloadChange(current: number, previous: number): { direction: "up" | "down" | "flat"; label: string } {
-  if (current === previous) return { direction: "flat", label: "No change (0%)" };
-  if (previous === 0) return { direction: "up", label: "New activity (previously 0)" };
-  const percent = Math.abs((current - previous) / previous * 100);
-  const amount = percent < 0.1 ? "<0.1" : percent.toLocaleString("en-US", { maximumFractionDigits: 1 });
-  return { direction: current > previous ? "up" : "down", label: `${amount}% ${current > previous ? "increase" : "decrease"}` };
+export function downloadChange(current: number, previous: number) {
+  const difference = current - previous;
+  return { direction: difference > 0 ? "up" : difference < 0 ? "down" : "flat",
+    label: signedDownloadCount(difference) };
+}
+
+export function signedDownloadCount(value: number): string {
+  return `${value > 0 ? "+" : value < 0 ? "\u2212" : ""}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+export function meaningfulDownloadWindows(now = new Date()) {
+  const observation = downloadPresetDates("7d", now);
+  const end = Date.parse(`${observation.start_date}T00:00:00Z`) - DAY;
+  return { observation, historical: {
+    start_date: new Date(end - 29 * DAY).toISOString().slice(0, 10),
+    end_date: new Date(end).toISOString().slice(0, 10),
+  } };
+}
+
+export function assessDownloadActivity(current: number, historical: number | null) {
+  if (!Number.isSafeInteger(current) || current < 0 || historical === null || !Number.isSafeInteger(historical) || historical < 0)
+    return { expected: null, excess: null, qualifies: false, label: "Detection unavailable" };
+  const expected = historical * 7 / 30;
+  const excess = current - expected;
+  const qualifies = current >= 20 && excess >= 10 && current >= 3 * expected;
+  return { expected, excess, qualifies, label: qualifies
+    ? historical === 0 ? "Potential significant new activity" : "Potential significant increase"
+    : "Below activity thresholds" };
+}
+
+// Requested bounds and complete totals are required; they do not certify tracking coverage.
+export function validateDetectionSummary(summary: DownloadSummary, filters: DownloadFilters): DownloadSummary {
+  const start = Date.parse(`${filters.start_date}T00:00:00Z`) / 1000;
+  const end = Date.parse(`${filters.end_date}T00:00:00Z`) / 1000 + 86400;
+  if (summary.period?.timezone !== "UTC" || summary.period.start_inclusive !== start || summary.period.end_exclusive !== end
+    || !Array.isArray(summary.groups) || !Number.isSafeInteger(summary.total_records) || summary.total_records < 0
+    || summary.groups.some(row => !Number.isSafeInteger(row.reported_download_events) || row.reported_download_events < 0)
+    || summary.groups.reduce((total, row) => total + row.reported_download_events, 0) !== summary.total_records)
+    throw new Error("Detection unavailable: incomplete or invalid reporting response.");
+  return summary;
+}
+
+export function sortMeaningfulDownloadActivity(rows: ComparedDownloadGroup[]): ComparedDownloadGroup[] {
+  return [...rows].sort((left, right) => {
+    const a = assessDownloadActivity(left.reported_download_events, left.previous_events);
+    const b = assessDownloadActivity(right.reported_download_events, right.previous_events);
+    const leftKey = downloadGroupKey(left), rightKey = downloadGroupKey(right);
+    return Number(b.qualifies) - Number(a.qualifies) || (b.excess ?? 0) - (a.excess ?? 0)
+      || (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0);
+  });
 }
 
 export type DownloadActivitySort = "volume" | "increase" | "percentage" | "decrease";
 
-// Rank complete groups before pagination. A zero baseline has no percentage;
-// new activity follows finite positive increases and precedes flat/negative rows.
+// Rank complete groups before pagination; low baselines follow all eligible percentage rows.
 export function sortDownloadActivity(rows: ComparedDownloadGroup[], mode: DownloadActivitySort): ComparedDownloadGroup[] {
   const delta = (row: ComparedDownloadGroup) => row.reported_download_events - row.previous_events;
-  const percentageClass = (row: ComparedDownloadGroup) => row.previous_events > 0 && delta(row) > 0 ? 0
-    : row.previous_events === 0 && row.reported_download_events > 0 ? 1 : 2;
-  const percentage = (row: ComparedDownloadGroup) => row.previous_events > 0 ? delta(row) / row.previous_events : 0;
+  const percentageClass = (row: ComparedDownloadGroup) => row.previous_events >= 5 ? 0 : 1;
+  const percentage = (row: ComparedDownloadGroup) => row.previous_events >= 5 ? delta(row) / row.previous_events : 0;
   return [...rows].sort((left, right) => {
     let order: number;
     if (mode === "volume") order = right.reported_download_events - left.reported_download_events;

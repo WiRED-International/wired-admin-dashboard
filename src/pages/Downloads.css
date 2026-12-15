@@ -53,8 +53,5 @@
 .downloads-period-bar > div { flex: 1 1 280px; min-width: 0; }
 .downloads-period-bar p { margin: 0 0 6px; font-size: 13px; }
 .downloads-change { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
-.downloads-change svg { flex-shrink: 0; }
-.downloads-change-up { color: #166534; }
-.downloads-change-down { color: #1d4ed8; }
-.downloads-change-flat, .downloads-previous-count { color: #64748b; }
-.downloads-previous-count { display: block; margin-top: 3px; }
+.downloads-previous-count { color: #64748b; display: block; margin-top: 3px; }
+.downloads-potential-activity { display: inline-block; color: #166534; background: #f0fdf4; border: 1px solid #86efac; border-radius: 6px; padding: 4px 8px; font-weight: 600; }
